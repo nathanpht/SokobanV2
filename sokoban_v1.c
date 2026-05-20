@@ -1,0 +1,257 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <unistd.h>   
+
+#define TAILLE 12
+#define TAILLE_DEPLACEMENTS 1000
+#define ZOOM_MIN 1
+#define ZOOM_MAX 3
+
+typedef char t_plateau[TAILLE][TAILLE];
+typedef char t_tabDeplacement[TAILLE_DEPLACEMENTS];
+
+/* ------------ Prototypes ------------ */
+void chargerpartie(t_plateau plateau, const char fichier[]);
+bool gagne(const t_plateau plateau);
+
+void afficher_entete(const char fichier[], int nb_deplacements, int zoom);
+void afficher_plateau(const t_plateau plateau, int zoom);
+void trouver_joueur(const t_plateau plateau, int *x, int *y);
+void deplacer(t_plateau plateau, char direction, int *nb_deplacements, char *codeDep);
+
+int chargerDeplacements(t_tabDeplacement dep, const char fichier_dep[]);
+static char dep_to_input(char c);
+
+/* ------------ MAIN ------------ */
+int main(void) {
+    t_plateau plateau;
+    t_tabDeplacement dep;
+    char fichier_sok[128];
+    char fichier_dep[128];
+
+    int nb_deplacements = 0;
+    int zoom = 1;
+
+    printf("Nom du fichier .sok a charger : ");
+    if (scanf("%127s", fichier_sok) != 1) {
+        fprintf(stderr, "Saisie invalide.\n");
+        return EXIT_FAILURE;
+    }
+
+    printf("Nom du fichier .dep a charger : ");
+    if (scanf("%127s", fichier_dep) != 1) {
+        fprintf(stderr, "Saisie invalide.\n");
+        return EXIT_FAILURE;
+    }
+
+    chargerpartie(plateau, fichier_sok);
+
+    int nb_dep = chargerDeplacements(dep, fichier_dep);
+    if (nb_dep < 0) {
+        return EXIT_FAILURE;
+    }
+
+    for (int i = 0; i < nb_dep; i++) {
+        if (gagne(plateau)) {
+            system("clear");
+            afficher_entete(fichier_sok, nb_deplacements, zoom);
+            afficher_plateau(plateau, zoom);
+            printf("\nBravo ! Gagne en %d deplacements.\n", nb_deplacements);
+            return 0;
+        }
+
+        char in = dep_to_input(dep[i]);
+        if (in == '\0') {
+            continue;
+        }
+
+        char codeDep = '\0';
+        deplacer(plateau, in, &nb_deplacements, &codeDep);
+
+        if (codeDep != '\0' && codeDep != dep[i]) {
+            fprintf(stderr,
+                    "Warning: dep[%d]='%c' mais action faite='%c'\n",
+                    i, dep[i], codeDep);
+        }
+
+        system("clear");
+        afficher_entete(fichier_sok, nb_deplacements, zoom);
+        afficher_plateau(plateau, zoom);
+
+        usleep(250000); 
+    }
+
+    system("clear");
+    afficher_entete(fichier_sok, nb_deplacements, zoom);
+    afficher_plateau(plateau, zoom);
+
+    if (gagne(plateau)) {
+        printf("\nBravo ! Gagne en %d deplacements.\n", nb_deplacements);
+    } else {
+        printf("\nFin du fichier .dep : niveau non termine (%d deplacements).\n", nb_deplacements);
+    }
+
+    return 0;
+}
+
+int chargerDeplacements(t_tabDeplacement dep, const char fichier_dep[]) {
+    FILE *f = fopen(fichier_dep, "rb");
+    if (!f) {
+        fprintf(stderr, "Erreur : impossible d'ouvrir %s\n", fichier_dep);
+        return -1;
+    }
+
+    int nb = (int)fread(dep, sizeof(char), TAILLE_DEPLACEMENTS, f);
+    fclose(f);
+
+    return nb;
+}
+
+static char dep_to_input(char c) {
+    switch (c) {
+        case 'h': case 'H': return 'z';
+        case 'b': case 'B': return 's';
+        case 'g': case 'G': return 'q';
+        case 'd': case 'D': return 'd';
+        default: return '\0';
+    }
+}
+
+
+void afficher_entete(const char fichier[], int nb_deplacements, int zoom) {
+    printf("=== SOKOBAN AUTO ===\n");
+    printf("Fichier : %s\n", fichier);
+    printf("Deplacements : %d\n", nb_deplacements);
+    printf("Zoom : x%d\n\n", zoom);
+}
+
+void afficher_plateau(const t_plateau plateau, int zoom) {
+    for (int i = 0; i < TAILLE; i++) {
+        for (int repL = 0; repL < zoom; repL++) {
+            for (int j = 0; j < TAILLE; j++) {
+                char c = plateau[i][j];
+                if (c == '*' || c == '$') c = '$';
+                else if (c == '+' || c == '@') c = '@';
+                for (int repC = 0; repC < zoom; repC++) {
+                    putchar(c);
+                }
+            }
+            putchar('\n');
+        }
+    }
+}
+
+void trouver_joueur(const t_plateau plateau, int *x, int *y) {
+    for (int i = 0; i < TAILLE; i++) {
+        for (int j = 0; j < TAILLE; j++) {
+            if (plateau[i][j] == '@' || plateau[i][j] == '+') {
+                *x = i;
+                *y = j;
+                return;
+            }
+        }
+    }
+}
+
+bool gagne(const t_plateau plateau) {
+    for (int i = 0; i < TAILLE; i++) {
+        for (int j = 0; j < TAILLE; j++) {
+            if (plateau[i][j] == '$') return false;
+        }
+    }
+    return true;
+}
+
+void deplacer(t_plateau plateau, char direction, int *nb_deplacements, char *codeDep) {
+    int dx = 0, dy = 0;
+    int x, y;
+    int nx, ny, nnx, nny;
+    char case_suivante, case_apres;
+    char joueur;
+    bool joueur_sur_cible;
+    bool aBouge = false;
+
+    *codeDep = '\0';
+
+    if (direction == 'z') dx = -1;
+    else if (direction == 's') dx = 1;
+    else if (direction == 'q') dy = -1;
+    else if (direction == 'd') dy = 1;
+    else return;
+
+    trouver_joueur(plateau, &x, &y);
+    nx = x + dx;
+    ny = y + dy;
+
+    if (nx < 0 || nx >= TAILLE || ny < 0 || ny >= TAILLE) return;
+
+    case_suivante = plateau[nx][ny];
+    joueur = plateau[x][y];
+    joueur_sur_cible = (joueur == '+');
+
+    if (case_suivante == ' ' || case_suivante == '.') {
+        plateau[x][y] = joueur_sur_cible ? '.' : ' ';
+        plateau[nx][ny] = (case_suivante == '.') ? '+' : '@';
+
+        (*nb_deplacements)++;
+        aBouge = true;
+
+        if (direction == 'q') *codeDep = 'g';
+        else if (direction == 'z') *codeDep = 'h';
+        else if (direction == 's') *codeDep = 'b';
+        else if (direction == 'd') *codeDep = 'd';
+
+    } else if (case_suivante == '$' || case_suivante == '*') {
+        nnx = x + 2 * dx;
+        nny = y + 2 * dy;
+        if (nnx < 0 || nnx >= TAILLE || nny < 0 || nny >= TAILLE) return;
+
+        case_apres = plateau[nnx][nny];
+        if (case_apres == ' ' || case_apres == '.') {
+            plateau[nnx][nny] = (case_apres == '.') ? '*' : '$';
+            plateau[nx][ny] = (case_suivante == '*') ? '+' : '@';
+            plateau[x][y] = joueur_sur_cible ? '.' : ' ';
+
+            (*nb_deplacements)++;
+            aBouge = true;
+
+            if (direction == 'q') *codeDep = 'G';
+            else if (direction == 'z') *codeDep = 'H';
+            else if (direction == 's') *codeDep = 'B';
+            else if (direction == 'd') *codeDep = 'D';
+        }
+    }
+
+    if (!aBouge) *codeDep = '\0';
+}
+
+void chargerpartie(t_plateau plateau, const char fichier[]) {
+    FILE *f = fopen(fichier, "rb");
+    if (!f) {
+        fprintf(stderr, "Erreur : impossible d'ouvrir le fichier %s\n", fichier);
+        exit(EXIT_FAILURE);
+    }
+
+    for (int ligne = 0; ligne < TAILLE; ligne++) {
+        for (int col = 0; col < TAILLE; col++) {
+            int c = fgetc(f);
+            if (c == EOF) {
+                fprintf(stderr, "Erreur : fichier %s incomplet.\n", fichier);
+                fclose(f);
+                exit(EXIT_FAILURE);
+            }
+            plateau[ligne][col] = (char)c;
+        }
+
+        int eol = fgetc(f);
+        if (eol == '\r') {
+            int eol2 = fgetc(f);
+            if (eol2 != '\n' && eol2 != EOF) ungetc(eol2, f);
+        } else if (eol != '\n' && eol != EOF) {
+            ungetc(eol, f);
+        }
+    }
+
+    fclose(f);
+}
